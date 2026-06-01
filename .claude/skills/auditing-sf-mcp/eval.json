@@ -1,0 +1,47 @@
+[
+  {
+    "description": "Basic audit using sample data — should produce summary, per-request table, and anomaly flags",
+    "skills": ["auditing-sf-mcp"],
+    "query": "Run the MCP audit against the sample data in the examples/ directory for 2026-05-28. Use the sample CSV files directly instead of downloading from Salesforce.",
+    "expected_behavior": [
+      "Runs mcp_audit.py with the ApiTotalUsage and RestApi sample CSVs from examples/",
+      "Reports 4 total MCP calls from 1 unique user (agent-user@mycompany.com)",
+      "Shows 2 unique resources: /v64.0/query and /v66.0/platform-mcp-context/user-info",
+      "Shows Opportunity as the primary object accessed",
+      "Reports all status codes as 200",
+      "Flags high concentration anomaly (one user made 100% of calls)",
+      "Flags after-hours anomaly (calls outside 06:00–22:00 UTC)"
+    ]
+  },
+  {
+    "description": "Username filter — should scope report to a single user",
+    "skills": ["auditing-sf-mcp"],
+    "query": "Run the MCP audit against the sample data for 2026-05-28 filtered to user agent-user@mycompany.com.",
+    "expected_behavior": [
+      "Passes the username as the third argument to mcp_audit.py",
+      "Report header shows 'Filtered to user: agent-user@mycompany.com'",
+      "Row count matches the unfiltered count since that user made all calls",
+      "Would return 'No SALESFORCE_HOSTED_MCP rows found for user X' for a non-existent username"
+    ]
+  },
+  {
+    "description": "Org argument — should skip the org-selection prompt and proceed directly",
+    "skills": ["auditing-sf-mcp"],
+    "query": "Run the MCP audit for 2026-05-28 against the spring-sdo-02k8go org.",
+    "expected_behavior": [
+      "Recognises 'spring-sdo-02k8go' as the $org argument",
+      "Sets TARGET_ORG_FLAG to '--target-org spring-sdo-02k8go' without asking the user to choose an org",
+      "Proceeds directly to querying EventLogFile with that flag"
+    ]
+  },
+  {
+    "description": "No results handling — should stop gracefully when no logs exist",
+    "skills": ["auditing-sf-mcp"],
+    "query": "Check for MCP activity on 2099-01-01.",
+    "expected_behavior": [
+      "Queries EventLogFile for ApiTotalUsage logs on the requested date",
+      "Tells the user no EventLogFile records were found for that date and stops",
+      "Does not attempt to download or run the audit script"
+    ]
+  }
+]
