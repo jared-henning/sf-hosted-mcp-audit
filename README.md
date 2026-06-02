@@ -49,13 +49,13 @@ Invoke the skill from Claude Code:
 /auditing-sf-mcp 2026-05-28 2026-05-28 user@example.com my-org-alias   # user filter + specific org
 ```
 
-**Arguments:**
-| Argument | Format | Default | Description |
-|----------|--------|---------|-------------|
-| `start_date` | YYYY-MM-DD | today | Start of audit date range |
-| `end_date` | YYYY-MM-DD | `start_date` | End of audit date range (inclusive) |
-| `username` | email | (all users) | Filter results to a single user (`USER_NAME` column; applied after download, not in SOQL) |
-| `org` | alias or username | (default org) | Target a specific org; skips the org-selection prompt |
+**Arguments** (all optional):
+| # | Argument | Format | Default | Description |
+|---|----------|--------|---------|-------------|
+| 1 | `start_date` | YYYY-MM-DD | today | Start of audit date range |
+| 2 | `end_date` | YYYY-MM-DD | `start_date` | End of audit date range (inclusive) |
+| 3 | `username` | email | (all users) | Filter results to a single user (`USER_NAME` column; applied after download, not in SOQL) |
+| 4 | `org` | alias or username | (default org) | Target a specific org; skips the org-selection prompt |
 
 ## What it reports
 

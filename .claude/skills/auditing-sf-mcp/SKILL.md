@@ -2,7 +2,7 @@
 name: auditing-sf-mcp
 description: Audits Salesforce Hosted MCP server usage by querying EventLogFile. Identifies MCP calls via ApiTotalUsage (API_CLIENT_CATEGORY = SALESFORCE_HOSTED_MCP), enriches them with performance detail from RestApi logs via REQUEST_ID join. Use when asked about Salesforce Hosted MCP activity, which users are invoking MCP tools, what Salesforce objects are being accessed via MCP, or to investigate suspicious MCP usage patterns.
 when_to_use: When the user asks about Salesforce Hosted MCP server usage, which users or agents are calling MCP tools, what data is being accessed via MCP, MCP request volume or errors, or to audit agentic activity in a Salesforce org.
-arguments: [start_date, end_date, org, username]
+arguments: [start_date, end_date, username, org]
 allowed-tools: Bash
 context: fork
 ---
