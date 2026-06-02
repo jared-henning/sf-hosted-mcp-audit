@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sf *)",
+      "Bash(curl *)",
+      "Bash(python3 *)"
+    ]
+  }
+}

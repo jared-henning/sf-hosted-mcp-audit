@@ -48,6 +48,11 @@ Use the org list above.
 
 ### Step 2a — Query and download ApiTotalUsage logs
 
+Before downloading, clear any leftover CSVs from prior runs:
+```bash
+rm -f /tmp/sf_event_log_ApiTotalUsage_*.csv /tmp/sf_event_log_RestApi_*.csv
+```
+
 ```bash
 sf data query \
   --query "SELECT Id, EventType, LogDate, LogFileLength, LogFile FROM EventLogFile WHERE EventType = 'ApiTotalUsage' AND LogDate >= $start_date AND LogDate <= $end_date ORDER BY LogDate DESC LIMIT 50" \
