@@ -1,8 +1,7 @@
 ---
 name: auditing-sf-mcp
-description: Audits Salesforce Hosted MCP server usage by querying EventLogFile. Identifies MCP calls via ApiTotalUsage (API_CLIENT_CATEGORY = SALESFORCE_HOSTED_MCP), enriches them with performance detail from RestApi logs via REQUEST_ID join. Use when asked about Salesforce Hosted MCP activity, which users are invoking MCP tools, what Salesforce objects are being accessed via MCP, or to investigate suspicious MCP usage patterns.
-when_to_use: When the user asks about Salesforce Hosted MCP server usage, which users or agents are calling MCP tools, what data is being accessed via MCP, MCP request volume or errors, or to audit agentic activity in a Salesforce org.
-arguments: [start_date, end_date, username, org]
+description: Downloads Salesforce RestApi EventLogFile logs and filters to CLIENT_NAME = '"agentic-api-service"' to audit Hosted MCP server usage. Reports which user IDs are invoking MCP tools, what Salesforce objects are being accessed, request volume, status codes, and anomalies (bulk extractions, after-hours calls, bursts, unusual IPs). Use when asked about Salesforce Hosted MCP activity, which users or agents are calling MCP tools, what data is being accessed via MCP, MCP request volume or errors, or to investigate suspicious or agentic activity in a Salesforce org.
+arguments: [start_date, end_date, org]
 allowed-tools: Bash
 context: fork
 ---
@@ -13,25 +12,23 @@ context: fork
 
 ## Supporting files
 
-- [scripts/mcp_audit.py](scripts/mcp_audit.py) — joins ApiTotalUsage + RestApi CSVs, filters to MCP rows, produces audit report
+- [scripts/mcp_audit.py](scripts/mcp_audit.py) — filters RestApi logs to MCP calls, produces audit report
 - [security-analysis.md](security-analysis.md) — risk tier model, per-anomaly evaluation guide, and recommended follow-up actions for Step 4
 - [examples/sample-output.md](examples/sample-output.md) — example report output and CSV field reference
-- [examples/2026-05-28_12_ApiTotalUsage.csv](examples/2026-05-28_12_ApiTotalUsage.csv) — sample ApiTotalUsage log (contains SALESFORCE_HOSTED_MCP rows)
-- [examples/2026-05-28_12_RestApi.csv](examples/2026-05-28_12_RestApi.csv) — sample RestApi log (joinable via REQUEST_ID)
+- [examples/2026-05-28_12_RestApi.csv](examples/2026-05-28_12_RestApi.csv) — sample RestApi log (contains "agentic-api-service" rows)
 
 ## Arguments
 
 - `$start_date` — Start of the audit date range (YYYY-MM-DD). Defaults to `TODAY`.
 - `$end_date` — End of the audit date range (YYYY-MM-DD), inclusive. Defaults to `$start_date`.
-- `$username` — Optional. If provided, filters the report to a single user (`USER_NAME` column in CSV). Applied after download, not in SOQL.
 - `$org` — Optional. Org alias or username to target. If provided, skips the org-selection prompt and sets `TARGET_ORG_FLAG="--target-org $org"`.
 
 ## Progress checklist
 
 ```
 - [ ] Step 1: Identify target org
-- [ ] Step 2a: Query and download ApiTotalUsage logs
-- [ ] Step 2b: Query and download RestApi logs (same date range)
+- [ ] Step 2: Query and download RestApi logs
+- [ ] Step 2b: Fetch user details for enrichment
 - [ ] Step 3: Run mcp_audit.py
 - [ ] Step 4: Present findings
 ```
@@ -46,61 +43,95 @@ Use the org list above.
 - Else if exactly one org has `isDefaultUsername=True`, use it implicitly — set `TARGET_ORG_FLAG=""` and omit `--target-org` from all subsequent commands.
 - Otherwise ask the user which alias to target, then set `TARGET_ORG_FLAG="--target-org <alias>"` and include it on every `sf` command below.
 
-### Step 2a — Query and download ApiTotalUsage logs
+### Step 2 — Query and download RestApi logs
 
 Before downloading, clear any leftover CSVs from prior runs:
 ```bash
-rm -f /tmp/sf_event_log_ApiTotalUsage_*.csv /tmp/sf_event_log_RestApi_*.csv
+rm -f /tmp/sf_event_log_RestApi_*.csv /tmp/sf_user_lookup.json
 ```
 
+Save the query result to disk, export org credentials, and download all log files in parallel:
 ```bash
 sf data query \
-  --query "SELECT Id, EventType, LogDate, LogFileLength, LogFile FROM EventLogFile WHERE EventType = 'ApiTotalUsage' AND LogDate >= $start_date AND LogDate <= $end_date ORDER BY LogDate DESC LIMIT 50" \
-  --result-format json $TARGET_ORG_FLAG
+  --query "SELECT Id, EventType, LogDate, LogFileLength, LogFile FROM EventLogFile WHERE EventType = 'RestApi' AND LogDate >= $start_date AND LogDate <= $end_date ORDER BY LogDate DESC LIMIT 2000" \
+  --result-format json $TARGET_ORG_FLAG \
+  | tee /tmp/sf_elf_query.json
+
+eval $(sf org display --json $TARGET_ORG_FLAG | python3 -c "
+import sys, json
+d = json.load(sys.stdin)['result']
+print(f'export INSTANCE_URL={d[\"instanceUrl\"]}')
+print(f'export ACCESS_TOKEN={d[\"accessToken\"]}')
+")
 ```
 
-If no results, tell the user and stop.
-
-Get org credentials:
+Download all files in parallel:
 ```bash
-INSTANCE_URL=$(sf org display --json $TARGET_ORG_FLAG | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['result']['instanceUrl'])")
-ACCESS_TOKEN=$(sf org display --json $TARGET_ORG_FLAG | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['result']['accessToken'])")
+python3 - << 'EOF'
+import json, subprocess, os, sys
+data = json.load(open('/tmp/sf_elf_query.json'))
+records = data['result']['records']
+if not records:
+    print('No RestApi EventLogFile records found for this date range.')
+    sys.exit(0)
+if len(records) == 2000:
+    print('WARNING: result count hit the 2000-record limit — results may be truncated. Consider narrowing the date range.')
+procs = [
+    subprocess.Popen([
+        'curl', '-s', '-H', f'Authorization: Bearer {os.environ["ACCESS_TOKEN"]}',
+        f'{os.environ["INSTANCE_URL"]}{r["LogFile"]}',
+        '-o', f'/tmp/sf_event_log_RestApi_{r["Id"]}.csv'
+    ])
+    for r in records
+]
+for p in procs:
+    p.wait()
+print(f'Downloaded {len(procs)} file(s).')
+EOF
 ```
 
-Download each file (prefix filename with `ApiTotalUsage`):
+If the script prints "No RestApi EventLogFile records found", tell the user and stop.
+
+### Step 2b — Fetch user details for enrichment
+
+Collect the unique user IDs from the downloaded logs and query the User object:
+
 ```bash
-curl -s -H "Authorization: Bearer $ACCESS_TOKEN" "$INSTANCE_URL<LogFile_path>" -o /tmp/sf_event_log_ApiTotalUsage_<Id>.csv
+USER_IDS=$(python3 -c "
+import csv, glob
+ids = set()
+for p in glob.glob('/tmp/sf_event_log_RestApi_*.csv'):
+    for r in csv.DictReader(open(p)):
+        uid = r.get('USER_ID_DERIVED', '').strip()
+        if uid:
+            ids.add(uid)
+ids = [i for i in ids if i]
+if ids:
+    print(','.join(f\"'{i}'\" for i in ids))
+")
 ```
-
-### Step 2b — Query and download RestApi logs for the same date range
 
 ```bash
-sf data query \
-  --query "SELECT Id, EventType, LogDate, LogFileLength, LogFile FROM EventLogFile WHERE EventType = 'RestApi' AND LogDate >= $start_date AND LogDate <= $end_date ORDER BY LogDate DESC LIMIT 50" \
-  --result-format json $TARGET_ORG_FLAG
+if [ -n "$USER_IDS" ]; then
+  sf data query \
+    --query "SELECT Id, Name, Email, Title, Department, Profile.Name, UserType FROM User WHERE Id IN ($USER_IDS)" \
+    --result-format json $TARGET_ORG_FLAG \
+    | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+lookup = {r['Id']: r for r in data.get('result', {}).get('records', [])}
+json.dump(lookup, open('/tmp/sf_user_lookup.json', 'w'))
+print(f'Fetched {len(lookup)} user record(s).')
+"
+fi
 ```
-
-Download each file (prefix filename with `RestApi`):
-```bash
-curl -s -H "Authorization: Bearer $ACCESS_TOKEN" "$INSTANCE_URL<LogFile_path>" -o /tmp/sf_event_log_RestApi_<Id>.csv
-```
-
-If no RestApi logs exist for the range, proceed — the audit will still report MCP calls without performance enrichment.
 
 ### Step 3 — Run MCP audit
 
 ```bash
 python3 .claude/skills/auditing-sf-mcp/scripts/mcp_audit.py \
-  '/tmp/sf_event_log_ApiTotalUsage_*.csv' \
-  '/tmp/sf_event_log_RestApi_*.csv'
-```
-
-If `$username` was provided, pass it as a third argument:
-```bash
-python3 .claude/skills/auditing-sf-mcp/scripts/mcp_audit.py \
-  '/tmp/sf_event_log_ApiTotalUsage_*.csv' \
   '/tmp/sf_event_log_RestApi_*.csv' \
-  '$username'
+  /tmp/sf_user_lookup.json
 ```
 
 ### Step 4 — Present findings
